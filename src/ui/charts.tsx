@@ -59,3 +59,26 @@ export function ShareBars({ items, width }: { items: { label: string; value: num
     </Svg>
   );
 }
+
+/** Single-series vertical bars (e.g. donations per month). */
+export function SimpleBars({ data, width, height = 140, color }: { data: { label: string; value: number }[]; width: number; height?: number; color?: string }) {
+  const c = useColors();
+  const max = Math.max(1, ...data.map((d) => d.value));
+  const slot = width / Math.max(1, data.length);
+  const bw = Math.max(4, Math.min(18, slot * 0.6));
+  const h = height - 20;
+  return (
+    <Svg width={width} height={height}>
+      {data.map((d, i) => {
+        const x = i * slot + slot / 2;
+        const bh = (Math.max(0, d.value) / max) * (h - 6);
+        return (
+          <React.Fragment key={d.label + i}>
+            <Rect x={x - bw / 2} y={h - bh} width={bw} height={bh} rx={3} fill={color ?? c.primary} />
+            <SvgText x={x} y={height - 4} fontSize={9} fill={c.muted} textAnchor="middle">{d.label}</SvgText>
+          </React.Fragment>
+        );
+      })}
+    </Svg>
+  );
+}

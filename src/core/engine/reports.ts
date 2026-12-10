@@ -1,20 +1,22 @@
 import type { Db } from '../db/types';
 import { addTo, convert, type CurrencyTotals } from '../money';
 import { addDays, addMonths, diffDays, endOfMonth, startOfMonth } from '../util';
-import { convertTotals, getRate, type ConvertedTotal } from './fx';
+import { convertHistorical, convertTotals, getRate, type ConvertedTotal, type DatedAmount } from './fx';
+import { financialPosition, upcomingCommitmentTotals } from './position';
 import { listDebts } from './debts';
 import { upcomingOccurrences } from './recurring';
 import { listWallets } from './wallets';
 
 /**
- * Income and expense totals per currency. Only `income` and `expense`
- * transactions count: transfers, debt movements and balance adjustments are
- * excluded by construction.
+ * Income and expense totals per currency. Only `income`, `expense` and
+ * `refund` (negative expense) count: transfers, savings moves, allocations,
+ * debt movements and balance adjustments are excluded by construction.
  */
 export async function cashFlow(db: Db, from: string, to: string): Promise<{ income: CurrencyTotals; expense: CurrencyTotals; net: CurrencyTotals }> {
   const rows = await db.all<{ type: 'income' | 'expense'; currency: string; total: number }>(
-    `SELECT type, currency, SUM(amount) total FROM transactions
-      WHERE type IN ('income','expense') AND date BETWEEN ? AND ? GROUP BY type, currency`,
+    `SELECT CASE WHEN type='refund' THEN 'expense' ELSE type END type, currency,
+            SUM(CASE WHEN type='refund' THEN -amount ELSE amount END) total FROM transactions
+      WHERE type IN ('income','expense','refund') AND date BETWEEN ? AND ? GROUP BY 1, currency`,
     [from, to],
   );
   const income: CurrencyTotals = {};
@@ -39,10 +41,16 @@ export interface CashFlowConverted {
   complete: boolean;
 }
 
+/** Converted cash flow; each transaction uses the exchange rate of its own date. */
 export async function cashFlowIn(db: Db, from: string, to: string, currency: string): Promise<CashFlowConverted> {
-  const cf = await cashFlow(db, from, to);
-  const income = await convertTotals(db, cf.income, currency, to);
-  const expense = await convertTotals(db, cf.expense, currency, to);
+  const q = (types: string) =>
+    db.all<DatedAmount>(
+      `SELECT currency, date, CASE WHEN type='refund' THEN -amount ELSE amount END amount, rate_to_base, base_currency
+         FROM transactions WHERE type IN (${types}) AND date BETWEEN ? AND ?`,
+      [from, to],
+    );
+  const income = await convertHistorical(db, await q("'income'"), currency);
+  const expense = await convertHistorical(db, await q("'expense','refund'"), currency);
   return { income, expense, net: income.total - expense.total, complete: income.complete && expense.complete };
 }
 
@@ -57,13 +65,13 @@ export interface CategoryBreakdown {
 export async function byCategory(db: Db, type: 'income' | 'expense', from: string, to: string): Promise<CategoryBreakdown[]> {
   const rows = await db.all<{ category_id: string | null; name: string | null; name_ar: string | null; color: string | null; currency: string; total: number }>(
     `SELECT COALESCE(c.parent_id, t.category_id) AS category_id, COALESCE(p.name, c.name) AS name, COALESCE(p.name_ar, c.name_ar) AS name_ar,
-            COALESCE(p.color, c.color) AS color, t.currency, SUM(t.amount) AS total
+            COALESCE(p.color, c.color) AS color, t.currency, SUM(CASE WHEN t.type='refund' THEN -t.amount ELSE t.amount END) AS total
        FROM transactions t
        LEFT JOIN categories c ON c.id = t.category_id
        LEFT JOIN categories p ON p.id = c.parent_id
-      WHERE t.type = ? AND t.date BETWEEN ? AND ?
+      WHERE (t.type = ? OR (? = 'expense' AND t.type = 'refund')) AND t.date BETWEEN ? AND ?
       GROUP BY 1, t.currency`,
-    [type, from, to],
+    [type, type, from, to],
   );
   const map = new Map<string, CategoryBreakdown>();
   for (const r of rows) {
@@ -75,10 +83,21 @@ export async function byCategory(db: Db, type: 'income' | 'expense', from: strin
 }
 
 /** Category breakdown converted to one currency (amounts lacking a rate are reported, not merged). */
+/** Category breakdown converted at historical (transaction-date) rates; amounts lacking a rate are reported, not merged. */
 export async function byCategoryIn(db: Db, type: 'income' | 'expense', from: string, to: string, currency: string) {
   const list = await byCategory(db, type, from, to);
+  const rows = await db.all<DatedAmount & { key: string | null }>(
+    `SELECT COALESCE(c.parent_id, t.category_id) key, t.currency, t.date, CASE WHEN t.type='refund' THEN -t.amount ELSE t.amount END amount,
+            t.rate_to_base, t.base_currency
+       FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+      WHERE (t.type = ? OR (? = 'expense' AND t.type = 'refund')) AND t.date BETWEEN ? AND ?`,
+    [type, type, from, to],
+  );
   const out: (CategoryBreakdown & { converted: ConvertedTotal })[] = [];
-  for (const c of list) out.push({ ...c, converted: await convertTotals(db, c.totals, currency, to) });
+  for (const c of list) {
+    const mine = rows.filter((r) => (r.key ?? null) === (c.category_id ?? null));
+    out.push({ ...c, converted: await convertHistorical(db, mine, currency) });
+  }
   return out.sort((a, b) => b.converted.total - a.converted.total);
 }
 
@@ -156,17 +175,21 @@ export async function dailyLimitStatus(db: Db, limit: number, currency: string, 
 }
 
 /**
- * "Safe to spend per day" for the rest of the month:
- * (month income so far + expected recurring income − month expenses − expected recurring expenses) / days left.
+ * "Safe to spend per day" for the rest of the month, from REAL money only:
+ *   (available balance − open commitments due this month not covered by reserves
+ *    − recurring expenses still to come this month) / days left.
+ * Expected (unreceived) income is never counted.
  */
 export async function safeDailySpend(db: Db, date: string, currency: string): Promise<{ perDay: number; daysLeft: number; complete: boolean }> {
-  const from = startOfMonth(date);
   const to = endOfMonth(date);
-  const cf = await cashFlowIn(db, from, date, currency);
-  let expected = 0;
-  let complete = cf.complete;
+  const pos = await financialPosition(db, currency, date);
+  let complete = pos.missingRates.length === 0;
+  const due = await convertTotals(db, await upcomingCommitmentTotals(db, to, true), currency, date);
+  complete = complete && due.complete;
+  let upcoming = 0;
   for (const o of await upcomingOccurrences(db, to)) {
-    if (o.date <= date || o.rule.type === 'transfer') continue;
+    if (o.date <= date || o.rule.type !== 'expense') continue;
+    // Non-auto expense rules become commitments when due; counted here until then.
     const w = await db.first<{ currency: string }>('SELECT currency FROM wallets WHERE id=?', [o.rule.wallet_id]);
     if (!w) continue;
     const rate = await getRate(db, w.currency, currency, date);
@@ -174,11 +197,10 @@ export async function safeDailySpend(db: Db, date: string, currency: string): Pr
       complete = false;
       continue;
     }
-    const v = convert(o.rule.amount, w.currency, currency, rate);
-    expected += o.rule.type === 'income' ? v : -v;
+    upcoming += convert(o.rule.amount, w.currency, currency, rate);
   }
   const daysLeft = diffDays(date, to) + 1;
-  const pool = cf.net + expected;
+  const pool = pos.available - due.total - upcoming;
   return { perDay: Math.max(0, Math.floor(pool / daysLeft)), daysLeft, complete };
 }
 
@@ -230,6 +252,23 @@ export async function forecast(
     }
     const v = convert(o.rule.amount, w.currency, currency, rate);
     scheduled.set(o.date, (scheduled.get(o.date) ?? 0) + (o.rule.type === 'income' ? v : -v));
+  }
+
+  // Open commitments (bills not yet paid) reduce the projection on their due date (overdue ones tomorrow).
+  const open = await db.all<{ currency: string; due_date: string; remaining: number }>(
+    `SELECT c.currency, c.due_date, c.amount - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.commitment_id=c.id AND t.type='expense'),0) remaining
+       FROM financial_commitments c WHERE c.status='open' AND c.due_date <= ?`,
+    [end],
+  );
+  for (const c of open) {
+    if (c.remaining <= 0) continue;
+    const rate = await getRate(db, c.currency, currency, date);
+    if (rate == null) {
+      complete = false;
+      continue;
+    }
+    const d = c.due_date > date ? c.due_date : addDays(date, 1);
+    scheduled.set(d, (scheduled.get(d) ?? 0) - convert(c.remaining, c.currency, currency, rate));
   }
 
   const points: ForecastPoint[] = [];

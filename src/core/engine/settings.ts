@@ -19,6 +19,9 @@ export const SettingsSchema = z.object({
   lastAutoBackupAt: z.string().nullable().default(null),
   weekStartsOn: z.number().int().min(0).max(6).default(6),
   seeded: z.boolean().default(false),
+  seededV2: z.boolean().default(false),
+  /** Offer the allocation screen right after recording income. */
+  smartAllocation: z.boolean().default(true),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 

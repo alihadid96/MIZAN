@@ -7,6 +7,7 @@ import type { Db } from '../core/db/types';
 import { getSettings, updateSettings } from '../core/engine';
 import { fromHex, toHex } from '../core/util';
 import { privateDir, saveToPickedFolder, shareFile, writeTemp } from './files';
+import { getLocalBackupKey } from './database';
 import * as ks from './keystore';
 
 export const BACKUP_MIME = 'application/octet-stream';
@@ -42,9 +43,14 @@ export async function readBackup(bytes: Uint8Array, password: string): Promise<{
 /**
  * Restore with mandatory safety backup: current data is first saved (encrypted
  * with the same password the user just proved) into the app's private folder.
+ * The password may be empty when restoring an on-device safety backup: then the
+ * on-device key is used.
  */
 export async function restoreWithSafetyBackup(db: Db, payload: BackupPayload, password: string): Promise<string> {
-  const safety = await createBackupBytes(db, password);
+  const local = getLocalBackupKey();
+  const safety = password
+    ? await createBackupBytes(db, password)
+    : { name: backupFileName(), bytes: await encryptBackup(await snapshot(db, appVersion()), { key: local!, salt: '6d697a616e2d6c6f63616c2d6b657931', iter: 10_000 }) };
   const dir = privateDir('safety-backups');
   const name = `before-restore-${safety.name}`;
   const f = new File(dir, name);
@@ -123,4 +129,35 @@ export async function runScheduledBackupIfDue(db: Db, now = new Date()): Promise
   } catch {
     return false;
   }
+}
+
+// ---- Safety backups (pre-migration & before-restore) -----------------------
+
+export function listSafetyBackups(): File[] {
+  return privateDir('safety-backups')
+    .list()
+    .filter((x): x is File => x instanceof File && x.name.endsWith('.mizan'))
+    .sort((a, b) => b.name.localeCompare(a.name));
+}
+
+/**
+ * Opens a safety backup: pre-migration snapshots are encrypted with the on-device
+ * key (available while unlocked); before-restore snapshots use the password of
+ * the backup that was being restored.
+ */
+export async function readSafetyBackup(name: string, password?: string): Promise<{ payload: BackupPayload; summary: ReturnType<typeof summarize> }> {
+  const f = listSafetyBackups().find((x) => x.name === name);
+  if (!f) throw new Error('not_a_backup');
+  const bytes = await f.bytes();
+  const key = getLocalBackupKey();
+  if (key) {
+    try {
+      const payload = await decryptBackup(bytes, key);
+      return { payload, summary: summarize(payload) };
+    } catch {
+      /* not encrypted with the local key: fall through to password */
+    }
+  }
+  if (!password) throw new Error('wrong_password_or_tampered');
+  return readBackup(bytes, password);
 }

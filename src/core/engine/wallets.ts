@@ -14,6 +14,12 @@ export const WalletInput = z.object({
   color: z.string().max(16).nullish(),
   icon: z.string().max(32).nullish(),
   includeInNetWorth: z.boolean().default(true),
+  // Savings-account fields (used when kind = 'savings')
+  targetAmount: z.number().int().positive().nullish(),
+  targetDate: z.string().nullish(),
+  priority: z.number().int().min(0).max(10).default(0),
+  description: z.string().max(500).nullish(),
+  savingsType: z.enum(['general', 'emergency', 'car', 'house', 'travel', 'investment', 'custom']).nullish(),
 });
 export type WalletInput = z.input<typeof WalletInput>;
 
@@ -30,6 +36,11 @@ export interface Wallet {
   sort_order: number;
   created_at: string;
   updated_at: string;
+  target_amount: number | null;
+  target_date: string | null;
+  priority: number;
+  description: string | null;
+  savings_type: string | null;
 }
 
 export interface WalletWithBalance extends Wallet {
@@ -43,9 +54,13 @@ export async function createWallet(db: Db, input: WalletInput): Promise<Wallet> 
     const now = nowIso();
     const order = (await db.first<{ n: number }>('SELECT COALESCE(MAX(sort_order),0)+1 AS n FROM wallets'))?.n ?? 1;
     await db.run(
-      `INSERT INTO wallets (id,name,kind,currency,opening_balance,color,icon,include_in_net_worth,archived,sort_order,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,0,?,?,?)`,
-      [id, v.name, v.kind, v.currency, v.openingBalance, v.color ?? null, v.icon ?? null, v.includeInNetWorth ? 1 : 0, order, now, now],
+      `INSERT INTO wallets (id,name,kind,currency,opening_balance,color,icon,include_in_net_worth,archived,sort_order,created_at,updated_at,
+         target_amount,target_date,priority,description,savings_type)
+       VALUES (?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?)`,
+      [
+        id, v.name, v.kind, v.currency, v.openingBalance, v.color ?? null, v.icon ?? null, v.includeInNetWorth ? 1 : 0, order, now, now,
+        v.targetAmount ?? null, v.targetDate || null, v.priority, v.description ?? null, v.kind === 'savings' ? v.savingsType ?? 'general' : null,
+      ],
     );
     const w = (await getWallet(db, id))!;
     await audit(db, 'create', 'wallet', id, null, w);
@@ -56,7 +71,7 @@ export async function createWallet(db: Db, input: WalletInput): Promise<Wallet> 
 export async function updateWallet(
   db: Db,
   id: string,
-  patch: Partial<Pick<WalletInput, 'name' | 'kind' | 'color' | 'icon' | 'includeInNetWorth' | 'openingBalance'>> & { archived?: boolean },
+  patch: Partial<Omit<WalletInput, 'currency'>> & { archived?: boolean },
 ): Promise<Wallet> {
   return db.transaction(async () => {
     const before = await getWallet(db, id);
@@ -69,12 +84,19 @@ export async function updateWallet(
       color: patch.color !== undefined ? patch.color : before.color,
       icon: patch.icon !== undefined ? patch.icon : before.icon,
       includeInNetWorth: patch.includeInNetWorth ?? !!before.include_in_net_worth,
+      targetAmount: patch.targetAmount !== undefined ? patch.targetAmount : before.target_amount,
+      targetDate: patch.targetDate !== undefined ? patch.targetDate : before.target_date,
+      priority: patch.priority ?? before.priority,
+      description: patch.description !== undefined ? patch.description : before.description,
+      savingsType: (patch.savingsType !== undefined ? patch.savingsType : before.savings_type) as WalletInput['savingsType'],
     });
     await db.run(
-      `UPDATE wallets SET name=?, kind=?, opening_balance=?, color=?, icon=?, include_in_net_worth=?, archived=?, updated_at=? WHERE id=?`,
+      `UPDATE wallets SET name=?, kind=?, opening_balance=?, color=?, icon=?, include_in_net_worth=?, archived=?, updated_at=?,
+         target_amount=?, target_date=?, priority=?, description=?, savings_type=? WHERE id=?`,
       [
         v.name, v.kind, v.openingBalance, v.color ?? null, v.icon ?? null, v.includeInNetWorth ? 1 : 0,
-        patch.archived === undefined ? before.archived : patch.archived ? 1 : 0, nowIso(), id,
+        patch.archived === undefined ? before.archived : patch.archived ? 1 : 0, nowIso(),
+        v.targetAmount ?? null, v.targetDate || null, v.priority, v.description ?? null, v.kind === 'savings' ? v.savingsType ?? 'general' : null, id,
       ],
     );
     const after = (await getWallet(db, id))!;
@@ -105,7 +127,7 @@ export function getWallet(db: Db, id: string): Promise<Wallet | null> {
 }
 
 /**
- * Balance = opening + income - expense - transfers out + transfers in
+ * Balance = opening + income + refunds - expense - transfers out + transfers in
  *         + debt_in - debt_out + adjustments (signed).
  * Computed from the ledger every time, so it can never drift.
  */
@@ -116,7 +138,7 @@ export async function walletBalance(db: Db, id: string, asOf?: string): Promise<
   const p = asOf ? [id, asOf, id, asOf] : [id, id];
   const row = await db.first<{ outflow: number | null; inflow: number | null }>(
     `SELECT
-      (SELECT SUM(CASE WHEN type IN ('income','debt_in','adjustment') THEN amount
+      (SELECT SUM(CASE WHEN type IN ('income','refund','debt_in','adjustment') THEN amount
                        WHEN type IN ('expense','debt_out','transfer') THEN -amount ELSE 0 END)
          FROM transactions WHERE wallet_id=? ${dateFilter}) AS outflow,
       (SELECT SUM(to_amount) FROM transactions WHERE type='transfer' AND to_wallet_id=? ${dateFilter}) AS inflow`,

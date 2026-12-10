@@ -3,7 +3,10 @@
  * through the engine's Db contract.
  */
 import * as SQLite from 'expo-sqlite';
-import { File } from 'expo-file-system';
+import { concatBytes } from '@noble/hashes/utils';
+import { sha256 } from '@noble/hashes/sha2';
+import { Directory, File, Paths } from 'expo-file-system';
+import { encryptBackup, snapshot } from '../core/backup/backup';
 import { withTransactions, type Db, type SqlParam } from '../core/db/types';
 import { initDatabase } from '../core/engine';
 import { sqlcipherKeyPragma } from '../core/security/crypto';
@@ -11,6 +14,30 @@ import { sqlcipherKeyPragma } from '../core/security/crypto';
 export const DB_NAME = 'mizan.db';
 
 let current: { raw: SQLite.SQLiteDatabase; db: Db } | null = null;
+/** Key for on-device safety backups, derived from the DB key; held only while unlocked. */
+let localKey: Uint8Array | null = null;
+
+const LOCAL_SALT = '6d697a616e2d6c6f63616c2d6b657931'; // fixed marker: the key is not password-derived
+export function deriveLocalBackupKey(dek: Uint8Array): Uint8Array {
+  return sha256(concatBytes(new TextEncoder().encode('mizan-local-backup-v1'), dek));
+}
+
+export function getLocalBackupKey(): Uint8Array | null {
+  return localKey;
+}
+
+/** Encrypted pre-migration snapshot in the app's private folder (restorable from Backup > Safety backups). */
+async function writeMigrationBackup(db: Db, from: number): Promise<void> {
+  if (!localKey) throw new Error('migration_backup_failed');
+  const payload = await snapshot(db, `schema-v${from}`);
+  const bytes = await encryptBackup(payload, { key: localKey, salt: LOCAL_SALT, iter: 10_000 });
+  const dir = new Directory(Paths.document, 'safety-backups');
+  if (!dir.exists) dir.create({ intermediates: true });
+  const f = new File(dir, `pre-migration-v${from}-${new Date().toISOString().replace(/[:.]/g, '-')}.mizan`);
+  f.create();
+  await f.write(bytes);
+  if (!f.exists || f.size !== bytes.length) throw new Error('migration_backup_failed');
+}
 
 export class DatabaseOpenError extends Error {
   constructor(public code: 'sqlcipher_missing' | 'wrong_key' | 'open_failed', cause?: unknown) {
@@ -69,7 +96,9 @@ export async function openEncryptedDatabase(dek: Uint8Array): Promise<Db> {
     }
     await raw.execAsync('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;');
     const db = adapter(raw);
-    await initDatabase(db);
+    localKey = deriveLocalBackupKey(dek);
+    // Before any schema upgrade, save an encrypted snapshot of the existing data (aborts the upgrade if it fails).
+    await initDatabase(db, { beforeUpgrade: (from) => writeMigrationBackup(db, from) });
     current = { raw, db };
     return db;
   } catch (e) {
@@ -88,6 +117,8 @@ export function isOpen(): boolean {
 }
 
 export async function closeDatabase(): Promise<void> {
+  localKey?.fill(0);
+  localKey = null;
   if (!current) return;
   const c = current;
   current = null;

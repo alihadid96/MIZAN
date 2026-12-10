@@ -14,6 +14,8 @@ export interface Category {
   archived: number;
   is_system: number;
   created_at: string;
+  essential: number;
+  is_donation: number;
 }
 
 export const CategoryInput = z.object({
@@ -23,6 +25,8 @@ export const CategoryInput = z.object({
   parentId: z.string().nullish(),
   color: z.string().max(16).nullish(),
   icon: z.string().max(32).nullish(),
+  essential: z.boolean().default(false),
+  isDonation: z.boolean().default(false),
 });
 export type CategoryInput = z.input<typeof CategoryInput>;
 
@@ -57,6 +61,26 @@ export async function seedDefaultCategories(db: Db): Promise<void> {
   }
 }
 
+const ESSENTIAL_DEFAULTS = ['Food & groceries', 'Rent & housing', 'Utilities', 'Transport', 'Health', 'Education', 'Communication'];
+
+/** v2 one-time: flag essential system categories and the charity category as donations. */
+export async function seedCategoryFlagsV2(db: Db): Promise<void> {
+  await db.run(
+    `UPDATE categories SET essential=1 WHERE is_system=1 AND type='expense' AND name IN (${ESSENTIAL_DEFAULTS.map(() => '?').join(',')})`,
+    ESSENTIAL_DEFAULTS,
+  );
+  await db.run("UPDATE categories SET is_donation=1 WHERE is_system=1 AND type='expense' AND name='Charity'");
+  {
+    const now = nowIso();
+    await db.run("INSERT INTO categories (id,name,name_ar,type,color,icon,is_system,created_at) VALUES (?,?,?,?,?,?,1,?)", [
+      uuid(), 'Bonus', 'مكافآت', 'income', '#81C784', 'award', now,
+    ]);
+    await db.run("INSERT INTO categories (id,name,name_ar,type,color,icon,is_system,created_at) VALUES (?,?,?,?,?,?,1,?)", [
+      uuid(), 'Bills', 'فواتير', 'expense', '#FBC02D', 'file-text', now,
+    ]);
+  }
+}
+
 export async function createCategory(db: Db, input: CategoryInput): Promise<Category> {
   const v = CategoryInput.parse(input);
   return db.transaction(async () => {
@@ -66,8 +90,8 @@ export async function createCategory(db: Db, input: CategoryInput): Promise<Cate
     }
     const id = uuid();
     await db.run(
-      'INSERT INTO categories (id,name,name_ar,type,parent_id,color,icon,created_at) VALUES (?,?,?,?,?,?,?,?)',
-      [id, v.name, v.nameAr ?? null, v.type, v.parentId ?? null, v.color ?? null, v.icon ?? null, nowIso()],
+      'INSERT INTO categories (id,name,name_ar,type,parent_id,color,icon,created_at,essential,is_donation) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      [id, v.name, v.nameAr ?? null, v.type, v.parentId ?? null, v.color ?? null, v.icon ?? null, nowIso(), v.essential ? 1 : 0, v.isDonation && v.type === 'expense' ? 1 : 0],
     );
     const c = (await getCategory(db, id))!;
     await audit(db, 'create', 'category', id, null, c);
@@ -90,11 +114,13 @@ export async function updateCategory(db: Db, id: string, patch: Partial<Category
       parentId: patch.parentId !== undefined ? patch.parentId : before.parent_id,
       color: patch.color !== undefined ? patch.color : before.color,
       icon: patch.icon !== undefined ? patch.icon : before.icon,
+      essential: patch.essential ?? !!before.essential,
+      isDonation: patch.isDonation ?? !!before.is_donation,
     });
     if (v.parentId === id) fail('invalid_parent_category');
-    await db.run('UPDATE categories SET name=?, name_ar=?, type=?, parent_id=?, color=?, icon=?, archived=? WHERE id=?', [
+    await db.run('UPDATE categories SET name=?, name_ar=?, type=?, parent_id=?, color=?, icon=?, archived=?, essential=?, is_donation=? WHERE id=?', [
       v.name, v.nameAr ?? null, v.type, v.parentId ?? null, v.color ?? null, v.icon ?? null,
-      patch.archived === undefined ? before.archived : patch.archived ? 1 : 0, id,
+      patch.archived === undefined ? before.archived : patch.archived ? 1 : 0, v.essential ? 1 : 0, v.isDonation && v.type === 'expense' ? 1 : 0, id,
     ]);
     const after = (await getCategory(db, id))!;
     await audit(db, 'update', 'category', id, before, after);

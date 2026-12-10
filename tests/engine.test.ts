@@ -243,7 +243,7 @@ describe('budgets', () => {
 describe('recurring transactions', () => {
   test('posts due occurrences idempotently and clamps month ends', async () => {
     const { cash } = await wallets();
-    const r = await createRule(db, { type: 'expense', walletId: cash.id, amount: 1_000_00, frequency: 'monthly', startDate: '2026-01-31' });
+    const r = await createRule(db, { type: 'expense', walletId: cash.id, amount: 1_000_00, frequency: 'monthly', startDate: '2026-01-31', autoPost: true });
     const first = await processDueRules(db, '2026-04-15');
     expect(first.posted).toBe(3);
     const dates = (await listTransactions(db, {})).map((t) => t.date).sort();
@@ -256,7 +256,7 @@ describe('recurring transactions', () => {
 
   test('stops at end date', async () => {
     const { cash } = await wallets();
-    await createRule(db, { type: 'income', walletId: cash.id, amount: 100, frequency: 'weekly', startDate: '2026-12-01', endDate: '2026-12-15' });
+    await createRule(db, { type: 'income', walletId: cash.id, amount: 100, frequency: 'weekly', startDate: '2026-12-01', endDate: '2026-12-15', autoPost: true });
     const r = await processDueRules(db, '2027-01-31');
     expect(r.posted).toBe(3);
   });
@@ -283,7 +283,8 @@ describe('reports', () => {
     expect(dl.remainingToday).toBe(4_000_00);
     const sd = await safeDailySpend(db, '2026-12-10', 'SYP');
     expect(sd.daysLeft).toBe(22);
-    expect(sd.perDay).toBe(Math.floor((300_000_00 - 6_000_00) / 22));
+    // Based on real available money (opening 100k + 300k income − 6k spent), not income − expenses.
+    expect(sd.perDay).toBe(Math.floor((100_000_00 + 300_000_00 - 6_000_00) / 22));
     const fc = await forecast(db, '2026-12-10', 'SYP', 30);
     expect(fc.points).toHaveLength(30);
     expect(fc.points[29].balance).toBeGreaterThan(fc.points[0].balance);

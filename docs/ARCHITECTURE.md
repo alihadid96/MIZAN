@@ -21,7 +21,11 @@
  └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Data model (schema v1)
+## Data model
+
+Schema v2 (v1.1) adds income sources, allocations, commitments and planning — see [UPGRADE-v1.1.md](UPGRADE-v1.1.md) for the full list and the accounting model.
+
+### Core tables (since v1)
 
 | Table | Purpose |
 |---|---|

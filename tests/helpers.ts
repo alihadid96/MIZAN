@@ -8,6 +8,13 @@ setRandomSource((n) => new Uint8Array(nodeRandom(n)));
 
 /** In-memory SQLite implementing the same Db contract as the app's SQLCipher adapter. */
 export async function makeDb(): Promise<Db> {
+  const db = makeRawDb();
+  await initDatabase(db);
+  return db;
+}
+
+/** Bare database with no schema (for migration tests). */
+export function makeRawDb(): Db {
   const raw = new DatabaseSync(':memory:');
   const norm = (p?: SqlParam[]) => (p ?? []) as (string | number | null)[];
   const db = withTransactions({
@@ -25,6 +32,5 @@ export async function makeDb(): Promise<Db> {
       raw.exec(sql);
     },
   });
-  await initDatabase(db);
   return db;
 }

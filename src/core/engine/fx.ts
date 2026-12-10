@@ -97,3 +97,42 @@ export async function convertTotals(db: Db, totals: CurrencyTotals, to: string, 
   }
   return { currency: to, total, missing, complete: Object.keys(missing).length === 0 };
 }
+
+export interface DatedAmount {
+  currency: string;
+  date: string;
+  amount: number;
+  rate_to_base?: string | null;
+  base_currency?: string | null;
+}
+
+/**
+ * Historical conversion: every amount is converted at the rate valid on ITS OWN
+ * date (the snapshot stored on the transaction when it targets the same
+ * currency, otherwise the latest explicit rate on/before that date).
+ * Amounts with no rate are reported in `missing`, never guessed.
+ */
+export async function convertHistorical(db: Db, rows: DatedAmount[], to: string): Promise<ConvertedTotal> {
+  let total = 0;
+  const missing: CurrencyTotals = {};
+  const cache = new Map<string, string | null>();
+  for (const r of rows) {
+    if (r.amount === 0) continue;
+    if (r.currency === to) {
+      total += r.amount;
+      continue;
+    }
+    let rate: string | null | undefined = r.base_currency === to ? r.rate_to_base : undefined;
+    if (!rate) {
+      const k = `${r.currency}|${r.date}`;
+      if (!cache.has(k)) cache.set(k, await getRate(db, r.currency, to, r.date));
+      rate = cache.get(k);
+    }
+    if (!rate) {
+      missing[r.currency] = (missing[r.currency] ?? 0) + r.amount;
+      continue;
+    }
+    total += convert(r.amount, r.currency, to, rate);
+  }
+  return { currency: to, total, missing, complete: Object.keys(missing).length === 0 };
+}

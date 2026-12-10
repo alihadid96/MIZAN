@@ -8,8 +8,17 @@ Arabic (default, full RTL) and English · light/dark themes · Android & iOS (Re
 
 ## Features
 
+> **v1.1** adds multiple income sources, money allocation, savings accounts, donations, commitments, monthly planning
+> and insights on top of a corrected accounting model — see [docs/UPGRADE-v1.1.md](docs/UPGRADE-v1.1.md).
+
 | Area | What it does |
 |---|---|
+| Income sources | Unlimited jobs / freelance / consulting / … sources, salary history, projects with milestones and outstanding amounts, expected vs received |
+| Allocation | Distribute received money to savings (real transfer) or reserves (earmarked), templates (% or fixed), validation, release & undo |
+| Donations | Recipient, type, payment method, monthly/yearly totals, by recipient, target — counted once inside expenses |
+| Commitments | Bills that are not expenses until paid; partial payments; recurring bills become commitments |
+| Monthly plan | Expected income/expenses/debts vs actual, savings & donation targets, differences |
+| Insights | Generated only from your data (income, top source, savings rate, donations, expense change, unallocated, safe-to-save, upcoming bills) |
 | Security | First-launch setup, PIN (6–12 digits) or password, fingerprint/face through the OS, recovery code, auto-lock, progressive lockout (never permanent), screenshot blocking, privacy cover in the app switcher |
 | Wallets | Cash / bank / card / savings / e-wallet, one currency each, ledger-derived balances, balance correction (audited adjustment), archive |
 | Transactions | Income, expense, transfers (same- or cross-currency with an explicit received amount), search & filters, edit/delete with audit log |
@@ -55,7 +64,7 @@ docs/              ARCHITECTURE.md, SECURITY.md, BUILD.md, TESTING.md
 
 ```bash
 npm ci
-npm test            # 46 tests: money, engine, security, backup, exports, privacy
+npm test            # 61 tests: money, engine, v2 accounting scenarios, migration, security, backup, exports, privacy
 npx tsc --noEmit
 ```
 
@@ -68,3 +77,4 @@ SQLCipher and biometrics need a native build (not Expo Go). See **docs/BUILD.md*
 - [Security model](docs/SECURITY.md)
 - [Build & release](docs/BUILD.md)
 - [Testing & offline verification](docs/TESTING.md)
+- [v1.1 upgrade: accounting audit, migration, examples](docs/UPGRADE-v1.1.md)

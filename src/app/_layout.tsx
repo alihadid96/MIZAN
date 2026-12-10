@@ -56,7 +56,7 @@ function useAutoLock() {
         } else if (s.status === 'unlocked' && s.db) {
           // Back within the grace period: catch up on recurring items.
           const r = await processDueRules(s.db, today()).catch(() => null);
-          if (r?.posted) invalidateAll();
+          if (r?.posted || r?.commitments) invalidateAll();
         }
       } else {
         setHidden(true);
@@ -88,10 +88,8 @@ function useUnlockedTasks() {
     if (!db) return;
     (async () => {
       const r = await processDueRules(db, today()).catch(() => null);
-      if (r?.posted) {
-        invalidateAll();
-        Alert.alert(t('recurring'), t('postedN', { n: r.posted }));
-      }
+      if (r?.posted || r?.commitments) invalidateAll();
+      if (r?.posted) Alert.alert(t('recurring'), t('postedN', { n: r.posted }));
       await runScheduledBackupIfDue(db);
       await useSession.getState().reloadSettings();
     })();
@@ -130,7 +128,7 @@ function Gate() {
           <Stack.Screen name="wallet/[id]" options={{ title: t('wallet') }} />
           <Stack.Screen name="budgets" options={{ title: t('budgets') }} />
           <Stack.Screen name="budget-form" options={{ title: t('newBudget'), presentation: 'modal' }} />
-          <Stack.Screen name="savings" options={{ title: t('savings') }} />
+          <Stack.Screen name="savings" options={{ title: t('savingsAccounts') }} />
           <Stack.Screen name="goal-form" options={{ title: t('newGoal'), presentation: 'modal' }} />
           <Stack.Screen name="goal-move" options={{ title: t('contribute'), presentation: 'modal' }} />
           <Stack.Screen name="debts" options={{ title: t('debts') }} />
@@ -145,6 +143,23 @@ function Gate() {
           <Stack.Screen name="backup" options={{ title: t('backup') }} />
           <Stack.Screen name="export" options={{ title: t('export') }} />
           <Stack.Screen name="audit" options={{ title: t('auditLog') }} />
+          <Stack.Screen name="income" options={{ title: t('incomeSources') }} />
+          <Stack.Screen name="income-source-form" options={{ title: t('newSource'), presentation: 'modal' }} />
+          <Stack.Screen name="income-source/[id]" options={{ title: t('source') }} />
+          <Stack.Screen name="income-record" options={{ title: t('recordPayment'), presentation: 'modal' }} />
+          <Stack.Screen name="project-form" options={{ title: t('newProject'), presentation: 'modal' }} />
+          <Stack.Screen name="project/[id]" options={{ title: t('projects') }} />
+          <Stack.Screen name="allocate" options={{ title: t('allocate'), presentation: 'modal' }} />
+          <Stack.Screen name="allocations" options={{ title: t('allocation') }} />
+          <Stack.Screen name="allocation-category-form" options={{ title: t('newAllocationCategory'), presentation: 'modal' }} />
+          <Stack.Screen name="templates" options={{ title: t('templates') }} />
+          <Stack.Screen name="template-form" options={{ title: t('newTemplate'), presentation: 'modal' }} />
+          <Stack.Screen name="savings-move" options={{ title: t('savings'), presentation: 'modal' }} />
+          <Stack.Screen name="donations" options={{ title: t('donations') }} />
+          <Stack.Screen name="donation-form" options={{ title: t('newDonation'), presentation: 'modal' }} />
+          <Stack.Screen name="commitments" options={{ title: t('commitments') }} />
+          <Stack.Screen name="commitment-form" options={{ title: t('newCommitment'), presentation: 'modal' }} />
+          <Stack.Screen name="planning" options={{ title: t('planning') }} />
         </Stack>
       </ThemeProvider>
     );

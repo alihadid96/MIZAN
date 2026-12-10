@@ -3,7 +3,7 @@ import { Alert, Platform } from 'react-native';
 import type { BackupPayload } from '../core/backup/backup';
 import { errorMessage, useLang, useT } from '../i18n';
 import {
-  getAutoBackupFolder, hasScheduledBackupPassword, listLocalBackups, readBackup, restoreWithSafetyBackup, runScheduledBackupIfDue,
+  getAutoBackupFolder, hasScheduledBackupPassword, listLocalBackups, listSafetyBackups, readBackup, readSafetyBackup, restoreWithSafetyBackup, runScheduledBackupIfDue,
   saveBackupToFolder, setAutoBackupFolder, setScheduledBackupPassword, shareBackup,
 } from '../platform/backupService';
 import { pickFile } from '../platform/files';
@@ -27,12 +27,16 @@ export default function BackupScreen() {
   const [hasSched, setHasSched] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
   const [local, setLocal] = useState<string[]>([]);
+  const [safety, setSafety] = useState<string[]>([]);
+  const [safetyPick, setSafetyPick] = useState<string | null>(null);
+  const [safetyPw, setSafetyPw] = useState('');
 
   const refresh = async () => {
     setHasSched(await hasScheduledBackupPassword());
     setFolder(await getAutoBackupFolder());
     try {
       setLocal(listLocalBackups().map((f) => f.name));
+      setSafety(listSafetyBackups().map((f) => f.name));
     } catch {
       setLocal([]);
     }
@@ -151,6 +155,29 @@ export default function BackupScreen() {
           />
         ) : null}
       </Card>
+
+      {safety.length ? (
+        <>
+          <SectionTitle>{t('safetyBackups')}</SectionTitle>
+          <Card>
+            {safety.map((n) => (
+              <ListItem key={n} icon="shield" title={n} onPress={() => { setSafetyPick(n); setSafetyPw(''); }} />
+            ))}
+            {safetyPick ? (
+              <>
+                {safetyPick.startsWith('before-restore') ? <Field label={t('backupPassword')} value={safetyPw} onChangeText={setSafetyPw} secureTextEntry autoCapitalize="none" /> : null}
+                <Button title={t('verify')} icon="shield" variant="secondary" onPress={async () => {
+                  try {
+                    const r = await readSafetyBackup(safetyPick, safetyPw || undefined);
+                    setLoaded(r);
+                    setRpw(safetyPw);
+                  } catch (e) { err(e); }
+                }} />
+              </>
+            ) : null}
+          </Card>
+        </>
+      ) : null}
 
       {local.length ? (
         <>

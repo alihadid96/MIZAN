@@ -6,13 +6,14 @@
 npm test
 ```
 
-46 tests in 3 suites. The financial engine runs against a **real SQLite** database (Node's built-in `node:sqlite`)
+61 tests in 4 suites. The financial engine runs against a **real SQLite** database (Node's built-in `node:sqlite`)
 through the same `Db` interface the app uses with SQLCipher.
 
 | Suite | Covers |
 |---|---|
 | `money.test.ts` | Float-free parsing (incl. Arabic-Indic digits), rejecting bad/over-precise input, banker's rounding, overflow |
 | `engine.test.ts` | Migrations (idempotent, refuse newer DB), balances, transfers excluded from income/expense, cross-currency transfers need an explicit amount, no currency mixing without a rate, inverse/dated rates, net worth with missing rates, debts (borrow/lend/repay/overpay/auto-close), savings goals, budgets with sub-categories, recurring (month-end clamp, idempotency, end date, DB-level duplicate guard), reports & forecast, integrity detection, atomic rollback, audit log |
+| `v2-accounting.test.ts` | The three upgrade scenarios exactly, allocation limits & atomicity, templates, release/undo, savings deposits/withdrawals/moves, refunds, partial bill payments, recurring bills → commitments, income confirmation, salary history, historical multi-currency conversion, donations, monthly plan, insights, v1→v2 migration (data preserved, backup first, abort on backup failure), v1 and v2 backup restore |
 | `security-backup.test.ts` | Key wrap/unwrap with PIN, password and recovery code; wrong secret; PIN policy; lockout schedule; backup round-trip; wrong password; ciphertext and header tampering; scheduled-backup key; failed restore leaves data untouched; device settings preserved; CSV/XLSX/PDF-HTML output (RTL, BOM, formula injection); **privacy: no network code outside the opt-in rates module, no analytics/ads/cloud SDKs** |
 
 ## Manual device checklist (airplane mode)

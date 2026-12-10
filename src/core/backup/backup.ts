@@ -13,6 +13,7 @@ import type { Db } from '../db/types';
 import { BACKUP_TABLES, LATEST_SCHEMA_VERSION, type BackupTable } from '../db/schema';
 import { audit } from '../engine/base';
 import { checkIntegrity } from '../engine/integrity';
+import { ensureSeeds } from '../engine/index';
 import { gcm } from '@noble/ciphers/aes';
 import { aesGcmDecrypt, deriveKey, KDF_ITERATIONS_BACKUP, sha256Hex } from '../security/crypto';
 import { fromHex, nowIso, randomBytes, toHex } from '../util';
@@ -46,7 +47,8 @@ export const BackupPayload = z.object({
   appVersion: z.string(),
   checksum: z.string().regex(/^[0-9a-f]{64}$/),
   counts: z.record(z.string(), z.number().int().min(0)),
-  data: z.object(Object.fromEntries(BACKUP_TABLES.map((t) => [t, z.array(Row)])) as Record<BackupTable, z.ZodArray<typeof Row>>),
+  // Tables added in later schema versions are optional so older backups still restore.
+  data: z.object(Object.fromEntries(BACKUP_TABLES.map((t) => [t, z.array(Row).default([])])) as unknown as Record<BackupTable, z.ZodDefault<z.ZodArray<typeof Row>>>),
 });
 export type BackupPayload = z.infer<typeof BackupPayload>;
 
@@ -59,7 +61,15 @@ export class BackupError extends Error {
 export async function snapshot(db: Db, appVersion: string): Promise<BackupPayload> {
   const data = {} as BackupPayload['data'];
   const counts: Record<string, number> = {};
+  // Works on any schema version (used for the pre-migration safety backup of an older database).
+  const version = (await db.first<{ user_version: number }>('PRAGMA user_version'))?.user_version ?? LATEST_SCHEMA_VERSION;
+  const existing = new Set((await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table'")).map((r) => r.name));
   for (const t of BACKUP_TABLES) {
+    if (!existing.has(t)) {
+      data[t] = [];
+      counts[t] = 0;
+      continue;
+    }
     const rows = await db.all<Record<string, string | number | null>>(`SELECT * FROM ${t} ORDER BY rowid`);
     data[t] = rows;
     counts[t] = rows.length;
@@ -67,7 +77,7 @@ export async function snapshot(db: Db, appVersion: string): Promise<BackupPayloa
   return {
     format: 'mizan-backup',
     version: 1,
-    schemaVersion: LATEST_SCHEMA_VERSION,
+    schemaVersion: version || LATEST_SCHEMA_VERSION,
     createdAt: nowIso(),
     appVersion,
     checksum: sha256Hex(JSON.stringify(data)),
@@ -118,10 +128,10 @@ export function readHeader(file: Uint8Array): { header: BackupHeader; prefix: Ui
   return { header, prefix, ct: file.subarray(prefix.length) };
 }
 
-/** Decrypts and fully verifies a backup without touching the database. */
-export async function decryptBackup(file: Uint8Array, password: string): Promise<BackupPayload> {
+/** Decrypts and fully verifies a backup without touching the database. Accepts a password or a raw 32-byte key. */
+export async function decryptBackup(file: Uint8Array, secret: string | Uint8Array): Promise<BackupPayload> {
   const { header, prefix, ct } = readHeader(file);
-  const key = await deriveKey(password, fromHex(header.salt), header.iter);
+  const key = typeof secret === 'string' ? await deriveKey(secret, fromHex(header.salt), header.iter) : secret.slice();
   let plain: Uint8Array;
   try {
     plain = aesGcmDecrypt(key, fromHex(header.nonce), ct, prefix);
@@ -138,12 +148,18 @@ export async function decryptBackup(file: Uint8Array, password: string): Promise
   }
   if (sha256Hex(JSON.stringify(payload.data)) !== payload.checksum) throw new BackupError('checksum_mismatch');
   if (payload.schemaVersion > LATEST_SCHEMA_VERSION) throw new BackupError('backup_from_newer_app');
-  for (const t of BACKUP_TABLES) if (payload.counts[t] !== payload.data[t].length) throw new BackupError('count_mismatch');
+  for (const t of BACKUP_TABLES) if ((payload.counts[t] ?? 0) !== payload.data[t].length) throw new BackupError('count_mismatch');
   return payload;
 }
 
-/** Bring an older payload up to the current schema (no-op while only v1 exists). */
+/** Brings an older payload up to the current schema. */
 function upgradePayload(p: BackupPayload): BackupPayload {
+  if (p.schemaVersion < 2) {
+    // v2 accounting fix: recurring income/expense rules no longer auto-post; transfers do.
+    p = { ...p, data: { ...p.data, recurring_rules: p.data.recurring_rules.map((r) => ({ ...r, auto_post: r.type === 'transfer' ? 1 : 0 })) } };
+    // Re-run v2 seeding (allocation categories, category flags) after restore.
+    p = { ...p, data: { ...p.data, settings: p.data.settings.filter((r) => r.key !== 'seededV2') } };
+  }
   return p;
 }
 
@@ -179,6 +195,7 @@ export async function restoreSnapshot(db: Db, payload: BackupPayload): Promise<v
     for (const s of keepSettings) {
       await db.run('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [s.key, s.value]);
     }
+    if (p.schemaVersion < LATEST_SCHEMA_VERSION) await ensureSeeds(db);
     const report = await checkIntegrity(db);
     if (!report.ok) throw new BackupError('restored_data_failed_integrity');
     await audit(db, 'restore', 'backup', null, null, { createdAt: p.createdAt, counts: p.counts });

@@ -102,6 +102,10 @@ export default function Settings() {
         />
       </Card>
 
+      <Card>
+        <ToggleRow label={t('smartAllocation')} value={s.smartAllocation} onChange={(v) => set({ smartAllocation: v })} />
+      </Card>
+
       <SectionTitle>{t('security')}</SectionTitle>
       <Card>
         <Chips label={t('autoLock')} value={String(s.lockTimeoutSec)} onChange={(v) => set({ lockTimeoutSec: Number(v) })} options={[0, 30, 60, 300, 900].map((n) => ({ value: String(n), label: t(`lock_${n}`) }))} />

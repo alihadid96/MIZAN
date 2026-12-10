@@ -1,11 +1,11 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { createRule, deleteRule, getRule, updateRule, type RecurringRule } from '../core/engine';
+import { createRule, deleteRule, getRule, listIncomeSources, updateRule, type RecurringRule } from '../core/engine';
 import { parseAmount, toDecimalString } from '../core/money';
 import { today } from '../core/util';
 import { useLang, useT } from '../i18n';
 import { catLabel, confirm, showError, useCategories, useWallets } from '../state/queries';
-import { invalidateAll, requireDb } from '../state/session';
+import { invalidateAll, requireDb, useDbQuery } from '../state/session';
 import { Button, Chips, Field, Screen, Select, ToggleRow } from '../ui/components';
 import { space, useColors } from '../ui/theme';
 
@@ -28,6 +28,9 @@ export default function RuleForm() {
   const [end, setEnd] = useState('');
   const [note, setNote] = useState('');
   const [active, setActive] = useState(true);
+  const [autoPost, setAutoPost] = useState(false);
+  const [sourceId, setSourceId] = useState('__none__');
+  const sources = useDbQuery(['sources'], (db) => listIncomeSources(db));
 
   useEffect(() => {
     if (!id) return;
@@ -48,6 +51,8 @@ export default function RuleForm() {
       setEnd(r.end_date ?? '');
       setNote(r.note ?? '');
       setActive(!!r.active);
+      setAutoPost(!!r.auto_post);
+      setSourceId(r.income_source_id ?? '__none__');
     });
   }, [id]);
 
@@ -62,6 +67,7 @@ export default function RuleForm() {
         type, walletId: from.id, toWalletId: type === 'transfer' ? toWalletId : null, amount: parseAmount(amount, from.currency),
         toAmount: cross && to ? parseAmount(toAmount, to.currency) : null, categoryId: categoryId === '__none__' ? null : categoryId,
         note, frequency, interval: Math.max(1, parseInt(interval, 10) || 1), startDate: start, endDate: end || null,
+        autoPost, incomeSourceId: type === 'income' && sourceId !== '__none__' ? sourceId : null,
       };
       if (id) await updateRule(requireDb(), id, { ...input, active });
       else await createRule(requireDb(), input);
@@ -95,6 +101,10 @@ export default function RuleForm() {
       <Field label={t('every')} value={interval} onChangeText={setInterval} keyboardType="number-pad" />
       <Field label={t('startDate')} value={start} onChangeText={setStart} />
       <Field label={`${t('endDate')} (${t('optional')})`} value={end} onChangeText={setEnd} placeholder="YYYY-MM-DD" />
+      {type === 'income' ? (
+        <Select label={`${t('source')} (${t('optional')})`} value={sourceId} onChange={setSourceId} options={[{ value: '__none__', label: t('none_source') }, ...(sources.data ?? []).map((x) => ({ value: x.id, label: x.name }))]} />
+      ) : null}
+      <ToggleRow label={t('autoPost')} value={autoPost} onChange={setAutoPost} hint={t('autoPostHint')} />
       {id ? <ToggleRow label={t('active')} value={active} onChange={setActive} /> : null}
       <Button title={t('save')} onPress={save} icon="check" />
       {id ? <Button title={t('delete')} variant="ghost" style={{ marginTop: space.sm }} onPress={() => confirm(t('delete'), note, async () => { await deleteRule(requireDb(), id); invalidateAll(); router.back(); })} /> : null}

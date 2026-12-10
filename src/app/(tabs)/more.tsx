@@ -8,8 +8,13 @@ import { space } from '../../ui/theme';
 export default function More() {
   const t = useT();
   const items: { icon: IconName; title: string; href: Href }[] = [
+    { icon: 'briefcase', title: t('incomeSources'), href: '/income' },
+    { icon: 'pie-chart', title: t('allocation'), href: '/allocations' },
+    { icon: 'archive', title: t('savingsAccounts'), href: '/savings' },
+    { icon: 'heart', title: t('donations'), href: '/donations' },
+    { icon: 'file-text', title: t('commitments'), href: '/commitments' },
+    { icon: 'calendar', title: t('planning'), href: '/planning' },
     { icon: 'target', title: t('budgets'), href: '/budgets' },
-    { icon: 'archive', title: t('savings'), href: '/savings' },
     { icon: 'users', title: t('debts'), href: '/debts' },
     { icon: 'refresh-cw', title: t('recurring'), href: '/recurring' },
     { icon: 'tag', title: t('categories'), href: '/categories' },
