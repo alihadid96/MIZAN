@@ -77,7 +77,9 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           VERSION=$(node -p "require('./app.json').expo.version")
-          mkdir -p /tmp/builds && cp dist/*.apk dist/SHA256SUMS.txt /tmp/builds/
+          mkdir -p /tmp/builds && cp dist/SHA256SUMS.txt /tmp/builds/
+          # GitHub rejects files over 100 MB: store the APK in 45 MB parts (rejoin with: cat Mizan-*.apk.part-* > Mizan.apk)
+          split -b 45m -d "dist/Mizan-v${VERSION}.apk" "/tmp/builds/Mizan-v${VERSION}.apk.part-"
           cd /tmp/builds
           git init -q -b builds
           git config user.name "github-actions"
